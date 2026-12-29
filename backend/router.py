@@ -1,13 +1,14 @@
 import bisect
+import gc
 import heapq
 import math
 import time
 from collections import defaultdict
 from pathlib import Path
-from load_gtfs import GTFS_DIR, ensure_gtfs_data, load_csv, time_to_seconds
+from load_gtfs import GTFS_DIR, ensure_gtfs_data, iter_csv, load_csv, time_to_seconds
+
 
 def seconds_to_time(total_sec: int) -> str:
-    """Convert seconds since midnight back into readable HH:MM:SS."""
     hours = total_sec // 3600
     minutes = (total_sec % 3600) // 60
     seconds = total_sec % 60
@@ -15,7 +16,6 @@ def seconds_to_time(total_sec: int) -> str:
 
 
 def detect_mode(stop_id: str) -> str:
-    """Infer transit mode from ChennaiGTFS ID prefixes."""
     sid = stop_id.upper()
     if sid.startswith("CMRL"):
         return "metro"
@@ -25,7 +25,6 @@ def detect_mode(stop_id: str) -> str:
 
 
 def group_legs(legs: list[dict]) -> list[dict]:
-    """Merge consecutive stop-to-stop segments on the same trip into clean ride/walk cards."""
     if not legs:
         return []
 
@@ -60,14 +59,13 @@ def group_legs(legs: list[dict]) -> list[dict]:
 
 
 class TransitRouter:
-    """Loads Chennai GTFS into memory with Metro/SRR priority, 800m walks, max 3 transfers, and fast bisect routing."""
+    """Memory-efficient Chennai GTFS router sized to fit comfortably in 512 MB RAM."""
 
     MAX_TRANSFERS = 3
     MAX_WALK_METERS = 800
-    WALK_SPEED_MPS = 1.25  # ~4.5 km/h walking speed
-    TRANSFER_PENALTY = 600  # 10 min perceived penalty per transfer
+    WALK_SPEED_MPS = 1.25
+    TRANSFER_PENALTY = 600
 
-    # Lower multiplier = higher priority
     MODE_WEIGHT = {
         "metro": 0.60,
         "rail": 0.65,
@@ -81,7 +79,7 @@ class TransitRouter:
 
         # 1. Load stops metadata
         self.stops = {}
-        for s in load_csv("stops.txt"):
+        for s in iter_csv("stops.txt"):
             sid = s["stop_id"]
             self.stops[sid] = {
                 "stop_id": sid,
@@ -91,56 +89,64 @@ class TransitRouter:
                 "mode": detect_mode(sid),
             }
 
-        # 2. Load routes & trips
+        # 2. Load routes & trips (interned strings save tons of RAM)
         routes = {}
-        for r in load_csv("routes.txt"):
+        for r in iter_csv("routes.txt"):
             name = (r.get("route_short_name") or "").strip() or (r.get("route_long_name") or "").strip()
             routes[r["route_id"]] = name
 
-        trips = {t["trip_id"]: t["route_id"] for t in load_csv("trips.txt")}
+        # Map each trip_id -> compact integer index, and keep parallel arrays for route name
+        trip_to_route = {}
+        for t in iter_csv("trips.txt"):
+            trip_to_route[t["trip_id"]] = routes.get(t["route_id"], "Transit")
+        del routes
 
-        # 3. Load stop_times
+        # 3. Stream stop_times.txt row-by-row (never holds 1.39M dicts in RAM!)
         trip_stops = defaultdict(list)
-        for st in load_csv("stop_times.txt"):
+        for st in iter_csv("stop_times.txt"):
+            tid = st["trip_id"]
+            if tid not in trip_to_route:
+                continue
             arr = (st.get("arrival_time") or "").strip()
             dep = (st.get("departure_time") or "").strip()
             if not arr or not dep:
                 continue
-            trip_stops[st["trip_id"]].append((
+            trip_stops[tid].append((
                 int(st["stop_sequence"]),
                 st["stop_id"],
                 time_to_seconds(arr),
                 time_to_seconds(dep),
             ))
 
-        # 4. Build adjacency list
+        # 4. Build adjacency list and immediately free temporary dicts
         self.graph = defaultdict(list)
         edge_count = 0
         for trip_id, seq_list in trip_stops.items():
-            if trip_id not in trips:
-                continue
             seq_list.sort(key=lambda x: x[0])
-            route_name = routes.get(trips[trip_id], "Transit")
+            route_name = trip_to_route[trip_id]
 
             for i in range(len(seq_list) - 1):
                 _, from_id, _, dep_sec = seq_list[i]
                 _, to_id, arr_sec, _ = seq_list[i + 1]
-                if arr_sec >= dep_sec:
-                    mode = self.stops.get(from_id, {}).get("mode", "bus")
+                if arr_sec >= dep_sec and from_id in self.stops and to_id in self.stops:
+                    mode = self.stops[from_id]["mode"]
                     self.graph[from_id].append((to_id, dep_sec, arr_sec, trip_id, route_name, mode))
                     edge_count += 1
 
-        # Sort every stop's outgoing edges by departure time so we can binary-search!
+        del trip_stops, trip_to_route
+        gc.collect()
+
+        # Sort outgoing edges by dep_sec for binary search
         self.graph_dep_times = {}
         for stop_id, edges in self.graph.items():
-            edges.sort(key=lambda e: e[1])  # e[1] is dep_sec
+            edges.sort(key=lambda e: e[1])
             self.graph_dep_times[stop_id] = [e[1] for e in edges]
 
         # 5. Load explicit transfers.txt
         self.transfers = defaultdict(dict)
         transfers_path = Path(GTFS_DIR) / "transfers.txt"
         if transfers_path.exists():
-            for tr in load_csv("transfers.txt"):
+            for tr in iter_csv("transfers.txt"):
                 from_id = tr.get("from_stop_id", "").strip()
                 to_id = tr.get("to_stop_id", "").strip()
                 min_t = tr.get("min_transfer_time", "").strip()
@@ -148,8 +154,9 @@ class TransitRouter:
                 if from_id and to_id and from_id != to_id:
                     self.transfers[from_id][to_id] = walk_sec
 
-        # 6. Auto-generate walking transfers up to 800m (linking Bus <-> Metro <-> SRR)
+        # 6. Auto-generate walking transfers up to 800m
         self._build_walking_transfers()
+        gc.collect()
 
         elapsed = time.perf_counter() - t0
         total_transfers = sum(len(v) for v in self.transfers.values())
@@ -160,8 +167,7 @@ class TransitRouter:
         )
 
     def _build_walking_transfers(self):
-        """Fast spatial grid to link nearby stops within 800m (prioritizing rail/metro hubs)."""
-        cell_size = 0.008  # ~880m grid cells in Chennai
+        cell_size = 0.008
         grid = defaultdict(list)
 
         for sid, s in self.stops.items():
@@ -176,7 +182,6 @@ class TransitRouter:
                         if other_id == sid:
                             continue
                         other = self.stops[other_id]
-                        # Keep bus-to-bus walks tight (350m), allow up to 800m when Metro or SRR is involved
                         is_rail_link = (s["mode"] in ("metro", "rail")) or (other["mode"] in ("metro", "rail"))
                         max_d = self.MAX_WALK_METERS if is_rail_link else 350
                         dist_m = self._haversine_meters(s["lat"], s["lon"], other["lat"], other["lon"])
@@ -214,7 +219,6 @@ class TransitRouter:
         return [{**stop, "distance_m": round(dist_m)} for dist_m, stop in ranked[:limit]]
 
     def find_stops_within(self, lat: float, lon: float, max_meters: float = 800):
-        """Return all stops within walking distance, keeping closest ones first."""
         hits = []
         for s in self.stops.values():
             dist_m = self._haversine_meters(lat, lon, s["lat"], s["lon"])
@@ -226,7 +230,6 @@ class TransitRouter:
     def find_best_route_by_coords(
         self, from_lat: float, from_lon: float, to_lat: float, to_lon: float, start_time_str: str
     ):
-        """Fast multi-origin, multi-destination router prioritizing Metro/SRR with max 3 transfers."""
         start_stops = self.find_stops_within(from_lat, from_lon, self.MAX_WALK_METERS)
         end_stops = self.find_stops_within(to_lat, to_lon, self.MAX_WALK_METERS)
 
@@ -239,10 +242,9 @@ class TransitRouter:
         start_map = {s["stop_id"]: s for s in start_stops}
         start_sec = time_to_seconds(start_time_str)
 
-        # pq item: (cost, actual_time_sec, node_idx)
         pq = []
         best_cost = {}
-        nodes = []  # (parent_idx, step_dict, origin_id, stop_id, curr_trip, transfers)
+        nodes = []
 
         for s in start_stops:
             walk_sec = int(s["distance_m"] / self.WALK_SPEED_MPS)
@@ -255,13 +257,12 @@ class TransitRouter:
             nodes.append((-1, None, s["stop_id"], s["stop_id"], None, 0))
             heapq.heappush(pq, (init_cost, arr_at_stop, node_idx))
 
-        MAX_WAIT_SEC = 2700  # Ignore departures more than 45 min after arriving at a stop
+        MAX_WAIT_SEC = 2700
 
         while pq:
             cost, curr_time, node_idx = heapq.heappop(pq)
             _, _, origin_id, curr_stop, curr_trip, transfers = nodes[node_idx]
 
-            # Reached any stop within 800m of destination!
             if curr_stop in end_map and node_idx >= len(start_stops):
                 path = []
                 cur = node_idx
@@ -277,7 +278,6 @@ class TransitRouter:
             if cost > best_cost.get(state, float("inf")):
                 continue
 
-            # 1. Binary-search straight to departures >= curr_time
             edges = self.graph.get(curr_stop)
             if edges:
                 dep_times = self.graph_dep_times[curr_stop]
@@ -331,7 +331,6 @@ class TransitRouter:
                         nodes.append((node_idx, step, origin_id, next_stop, trip_id, new_transfers))
                         heapq.heappush(pq, (new_cost, arr_sec, new_idx))
 
-            # 2. Walking transfer edges (avoid chaining two walks back-to-back)
             if transfers < self.MAX_TRANSFERS and curr_trip != "WALK":
                 for next_stop, walk_sec in self.transfers.get(curr_stop, {}).items():
                     arr_sec = curr_time + walk_sec

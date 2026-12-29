@@ -31,6 +31,11 @@ def load_csv(filename: str) -> list[dict]:
     with open(path, mode="r", encoding="utf-8-sig") as f:
         return list(csv.DictReader(f))
 
+def iter_csv(filename: str):
+    """Stream CSV rows one by one so large files like stop_times.txt don't blow up RAM."""
+    path = GTFS_DIR / filename
+    with open(path, mode="r", encoding="utf-8-sig") as f:
+        yield from csv.DictReader(f)
 
 def main():
     stops = load_csv("stops.txt")
