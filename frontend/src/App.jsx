@@ -169,7 +169,13 @@ function RideCard({ leg, isDark }) {
       >
         <div>
           <strong style={{ color: isWalk ? "#f97316" : isDark ? "#60a5fa" : "#2563eb" }}>
-            {isWalk ? "🚶 Walk" : `🚌 ${leg.route}`}
+            {isWalk
+            ? "🚶 Walk"
+            : leg.mode === "metro"
+            ? `🚇 ${leg.route}`
+            : leg.mode === "rail"
+            ? `🚆 ${leg.route}`
+            : `🚌 ${leg.route}`}
           </strong>{" "}
           <span>
             {leg.from} → {leg.to}
