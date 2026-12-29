@@ -2,15 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 
 const API_URL = "http://127.0.0.1:8000";
+const OSM_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 
-function StopSearchBox({ label, selected, onSelect }) {
-  const [query, setQuery] = useState(selected ? selected.stop_name : "");
+function StopSearchBox({ placeholder, query, setQuery, onSelect, theme }) {
   const [suggestions, setSuggestions] = useState([]);
   const [open, setOpen] = useState(false);
 
-  useEffect(() => {
-    if (selected) setQuery(`${selected.stop_name} (${selected.stop_id})`);
-  }, [selected]);
+  const isDark = theme === "dark";
 
   async function handleChange(val) {
     setQuery(val);
@@ -28,58 +26,62 @@ function StopSearchBox({ label, selected, onSelect }) {
 
   return (
     <div style={{ position: "relative" }}>
-      <label style={{ fontSize: "13px", fontWeight: 600 }}>{label}</label>
       <input
         type="text"
-        placeholder="Type stop name (e.g. Guindy, Central)..."
+        placeholder={placeholder}
         value={query}
         onChange={(e) => handleChange(e.target.value)}
         onFocus={() => suggestions.length > 0 && setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
         style={{
           width: "100%",
-          padding: "8px 10px",
-          marginTop: "4px",
-          boxSizing: "border-box",
-          border: "1px solid #cbd5e1",
-          borderRadius: "6px",
+          padding: "10px 12px",
+          fontSize: "13px",
+          borderRadius: "8px",
+          border: `1px solid ${isDark ? "#334155" : "#cbd5e1"}`,
+          background: isDark ? "#0f172a" : "#f8fafc",
+          color: isDark ? "#f8fafc" : "#0f172a",
+          outline: "none",
         }}
       />
       {open && suggestions.length > 0 && (
         <ul
+          className="clean-scroll"
           style={{
             position: "absolute",
-            zIndex: 1000,
-            top: "100%",
+            zIndex: 3000,
+            top: "calc(100% + 4px)",
             left: 0,
             right: 0,
-            background: "#fff",
-            border: "1px solid #cbd5e1",
-            borderRadius: "6px",
+            background: isDark ? "#1e293b" : "#ffffff",
+            border: `1px solid ${isDark ? "#475569" : "#cbd5e1"}`,
+            borderRadius: "10px",
             listStyle: "none",
-            margin: "2px 0 0",
-            padding: 0,
-            maxHeight: "200px",
+            maxHeight: "240px",
             overflowY: "auto",
-            boxShadow: "0 4px 12px rgba(0,0,0,0.08)",
+            boxShadow: "0 12px 28px rgba(0,0,0,0.32)",
           }}
         >
           {suggestions.map((s) => (
             <li
               key={s.stop_id}
-              onClick={() => {
+              onMouseDown={() => {
                 onSelect(s);
-                setQuery(`${s.stop_name} (${s.stop_id})`);
+                setQuery(s.stop_name);
                 setOpen(false);
               }}
               style={{
-                padding: "8px 10px",
+                padding: "10px 12px",
                 cursor: "pointer",
                 fontSize: "13px",
-                borderBottom: "1px solid #f1f5f9",
+                color: isDark ? "#f1f5f9" : "#0f172a",
+                borderBottom: `1px solid ${isDark ? "#334155" : "#f1f5f9"}`,
               }}
             >
               <strong>{s.stop_name}</strong>{" "}
-              <span style={{ color: "#64748b", fontSize: "11px" }}>({s.stop_id})</span>
+              <span style={{ color: isDark ? "#94a3b8" : "#64748b", fontSize: "11px" }}>
+                ({s.stop_id})
+              </span>
             </li>
           ))}
         </ul>
@@ -91,29 +93,76 @@ function StopSearchBox({ label, selected, onSelect }) {
 export default function App() {
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
+  const tileLayer = useRef(null);
   const routeLayer = useRef(null);
+  const closeTimerRef = useRef(null);
 
+  const [theme, setTheme] = useState("dark");
+  const [panelOpen, setPanelOpen] = useState(false);
+
+  // Lifted query state so typed text is always preserved even if cursor leaves
+  const [fromQuery, setFromQuery] = useState("");
+  const [toQuery, setToQuery] = useState("");
   const [fromStop, setFromStop] = useState(null);
   const [toStop, setToStop] = useState(null);
+
   const [departureTime, setDepartureTime] = useState("08:00:00");
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  const isDark = theme === "dark";
+
+  // Initialize full-screen map once
   useEffect(() => {
     if (!mapInstance.current) {
-      mapInstance.current = L.map(mapRef.current).setView([13.06, 80.24], 12);
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      mapInstance.current = L.map(mapRef.current, { zoomControl: false }).setView(
+        [13.06, 80.24],
+        12
+      );
+      L.control.zoom({ position: "bottomright" }).addTo(mapInstance.current);
+      tileLayer.current = L.tileLayer(OSM_TILE_URL, {
         attribution: "&copy; OpenStreetMap contributors",
       }).addTo(mapInstance.current);
       routeLayer.current = L.layerGroup().addTo(mapInstance.current);
     }
   }, []);
 
+  // Toggle CSS dark-mode filter on OpenStreetMap tiles
+  useEffect(() => {
+    if (tileLayer.current) {
+      const container = tileLayer.current.getContainer();
+      if (container) {
+        container.classList.toggle("dark-map-tiles", theme === "dark");
+      }
+    }
+  }, [theme]);
+
+  // Clean up any pending close timer on unmount
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  function handleMouseEnter() {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setPanelOpen(true);
+  }
+
+  function handleMouseLeave() {
+    closeTimerRef.current = setTimeout(() => {
+      setPanelOpen(false);
+    }, 200);
+  }
+
   async function handleSearch(e) {
     e.preventDefault();
     if (!fromStop || !toStop) {
-      setError("Please select both a starting stop and a destination from the dropdown.");
+      setError("Pick both a starting point and destination.");
       return;
     }
 
@@ -141,13 +190,12 @@ export default function App() {
           boundsCoords.push(...segment);
 
           L.polyline(segment, {
-            color: isWalk ? "#f97316" : "#2563eb",
+            color: isWalk ? "#f97316" : isDark ? "#60a5fa" : "#2563eb",
             weight: isWalk ? 4 : 5,
             dashArray: isWalk ? "6, 8" : null,
           }).addTo(routeLayer.current);
         });
 
-        // Start & End markers
         L.circleMarker([fromStop.lat, fromStop.lon], {
           radius: 8,
           color: "#15803d",
@@ -166,7 +214,10 @@ export default function App() {
           .bindPopup(`<b>End:</b> ${toStop.stop_name}`)
           .addTo(routeLayer.current);
 
-        mapInstance.current.fitBounds(boundsCoords, { padding: [40, 40] });
+        mapInstance.current.fitBounds(boundsCoords, {
+          paddingTopLeft: [380, 60],
+          paddingBottomRight: [60, 60],
+        });
       }
     } catch {
       setError("Failed to fetch route. Check your FastAPI terminal.");
@@ -176,98 +227,181 @@ export default function App() {
   }
 
   return (
-    <div style={{ display: "flex", height: "100vh", fontFamily: "system-ui, sans-serif" }}>
-      <div
+    <div style={{ position: "relative", width: "100vw", height: "100vh", overflow: "hidden" }}>
+      {/* Full-Screen Map Background */}
+      <div ref={mapRef} style={{ position: "absolute", inset: 0, zIndex: 1 }} />
+
+      {/* Top-Right Light/Dark Mode Toggle */}
+      <button
+        onClick={() => setTheme(isDark ? "light" : "dark")}
         style={{
-          width: "380px",
-          padding: "20px",
-          borderRight: "1px solid #e2e8f0",
-          overflowY: "auto",
-          background: "#ffffff",
+          position: "absolute",
+          top: "16px",
+          right: "16px",
+          zIndex: 1000,
+          padding: "8px 14px",
+          borderRadius: "999px",
+          border: `1px solid ${isDark ? "#334155" : "#e2e8f0"}`,
+          background: isDark ? "#1e293b" : "#ffffff",
+          color: isDark ? "#f8fafc" : "#0f172a",
+          fontSize: "13px",
+          fontWeight: 600,
+          cursor: "pointer",
+          boxShadow: "0 4px 12px rgba(0,0,0,0.18)",
         }}
       >
-        <h2 style={{ marginTop: 0, marginBottom: "4px" }}>Chennai Transit Planner</h2>
-        <p style={{ marginTop: 0, fontSize: "12px", color: "#64748b" }}>
-          6,542 stops · 1.34M real connections
-        </p>
+        {isDark ? "☀️ Light" : "🌙 Dark"}
+      </button>
 
-        <form onSubmit={handleSearch} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <StopSearchBox label="From" selected={fromStop} onSelect={setFromStop} />
-          <StopSearchBox label="To" selected={toStop} onSelect={setToStop} />
+      {/* Top-Left Interactive Area: Smooth Hover-to-Open / Auto-Close on Leave */}
+      <div
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        style={{
+          position: "absolute",
+          top: "16px",
+          left: "16px",
+          zIndex: 1000,
+        }}
+      >
+        {/* Collapsed Pill Button */}
+        <div className={`planner-pill-wrap ${panelOpen ? "is-closed" : "is-open"}`}>
+          <button
+            className="journey-pill-btn"
+            onClick={() => setPanelOpen(true)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              padding: "12px 20px",
+              borderRadius: "999px",
+              border: `1px solid ${isDark ? "#3b82f6" : "#2563eb"}`,
+              background: isDark ? "#1e293b" : "#ffffff",
+              color: isDark ? "#f8fafc" : "#0f172a",
+              fontSize: "14px",
+              fontWeight: 600,
+              cursor: "pointer",
+              boxShadow: "0 6px 20px rgba(0,0,0,0.22)",
+            }}
+          >
+            <span>🧭</span>
+            <span>Plan your journey</span>
+          </button>
+        </div>
 
-          <div>
-            <label style={{ fontSize: "13px", fontWeight: 600 }}>Departure Time (HH:MM:SS)</label>
-            <input
-              type="text"
-              value={departureTime}
-              onChange={(e) => setDepartureTime(e.target.value)}
-              style={{
-                width: "100%",
-                padding: "8px 10px",
-                marginTop: "4px",
-                boxSizing: "border-box",
-                border: "1px solid #cbd5e1",
-                borderRadius: "6px",
-              }}
-            />
+        {/* Expanded Search Card (Always Mounted -> State Always Retained) */}
+        <div
+          className={`planner-panel ${panelOpen ? "is-open" : "is-closed"}`}
+          style={{
+            width: "350px",
+            padding: "16px",
+            borderRadius: "14px",
+            background: isDark ? "rgba(30, 41, 59, 0.97)" : "rgba(255, 255, 255, 0.97)",
+            backdropFilter: "blur(8px)",
+            border: `1px solid ${isDark ? "#334155" : "#e2e8f0"}`,
+            color: isDark ? "#f8fafc" : "#0f172a",
+            boxShadow: "0 12px 32px rgba(0,0,0,0.28)",
+            overflow: "visible",
+          }}
+        >
+          <div style={{ fontWeight: 700, fontSize: "15px", marginBottom: "12px" }}>
+            Chennai Transit Planner
           </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              padding: "10px",
-              background: loading ? "#94a3b8" : "#2563eb",
-              color: "#fff",
-              border: "none",
-              borderRadius: "6px",
-              cursor: "pointer",
-              fontWeight: 600,
-            }}
-          >
-            {loading ? "Routing..." : "Find Route"}
-          </button>
-        </form>
+          <form onSubmit={handleSearch} style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <StopSearchBox
+              placeholder="From (e.g. Guindy)"
+              query={fromQuery}
+              setQuery={setFromQuery}
+              onSelect={setFromStop}
+              theme={theme}
+            />
+            <StopSearchBox
+              placeholder="To (e.g. Central)"
+              query={toQuery}
+              setQuery={setToQuery}
+              onSelect={setToStop}
+              theme={theme}
+            />
 
-        {error && <p style={{ color: "#dc2626", fontSize: "13px", marginTop: "14px" }}>{error}</p>}
-
-        {result && !result.found && (
-          <p style={{ marginTop: "14px", color: "#64748b", fontSize: "13px" }}>{result.message}</p>
-        )}
-
-        {result && result.found && (
-          <div
-            style={{
-              marginTop: "18px",
-              padding: "14px",
-              background: "#f8fafc",
-              borderRadius: "8px",
-              border: "1px solid #e2e8f0",
-            }}
-          >
-            <div style={{ fontWeight: 700, fontSize: "15px", marginBottom: "8px" }}>
-              Arrives: {result.earliest_arrival} ({result.legs.length} stops)
-            </div>
-            {result.legs.map((leg, idx) => (
-              <div
-                key={idx}
+            <div style={{ display: "flex", gap: "8px" }}>
+              <input
+                type="text"
+                value={departureTime}
+                onChange={(e) => setDepartureTime(e.target.value)}
+                title="Departure time (HH:MM:SS)"
                 style={{
-                  fontSize: "12px",
-                  padding: "6px 0",
-                  borderTop: idx > 0 ? "1px solid #e2e8f0" : "none",
+                  flex: 1,
+                  padding: "9px 10px",
+                  fontSize: "13px",
+                  borderRadius: "8px",
+                  border: `1px solid ${isDark ? "#334155" : "#cbd5e1"}`,
+                  background: isDark ? "#0f172a" : "#f8fafc",
+                  color: isDark ? "#f8fafc" : "#0f172a",
+                  outline: "none",
+                }}
+              />
+              <button
+                type="submit"
+                disabled={loading}
+                style={{
+                  padding: "9px 18px",
+                  background: loading ? "#64748b" : "#2563eb",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "8px",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  cursor: "pointer",
                 }}
               >
-                <strong style={{ color: leg.type === "transfer" ? "#ea580c" : "#1d4ed8" }}>
-                  [{leg.route}]
-                </strong>{" "}
-                {leg.from} ({leg.dep}) → {leg.to} ({leg.arr})
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+                {loading ? "..." : "Go"}
+              </button>
+            </div>
+          </form>
 
-      <div ref={mapRef} style={{ flex: 1 }} />
+          {error && <p style={{ color: "#ef4444", fontSize: "12px", marginTop: "10px" }}>{error}</p>}
+
+          {result && !result.found && (
+            <p style={{ color: isDark ? "#94a3b8" : "#64748b", fontSize: "12px", marginTop: "10px" }}>
+              {result.message}
+            </p>
+          )}
+
+          {result && result.found && (
+            <div
+              className="clean-scroll"
+              style={{
+                marginTop: "12px",
+                paddingTop: "10px",
+                maxHeight: "300px",
+                overflowY: "auto",
+                borderTop: `1px solid ${isDark ? "#334155" : "#e2e8f0"}`,
+              }}
+            >
+              <div style={{ fontWeight: 700, fontSize: "13px", marginBottom: "6px" }}>
+                Arrives {result.earliest_arrival} ({result.legs.length} stops)
+              </div>
+              {result.legs.map((leg, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    fontSize: "12px",
+                    padding: "5px 0",
+                    borderTop: idx > 0 ? `1px solid ${isDark ? "#334155" : "#f1f5f9"}` : "none",
+                    color: isDark ? "#cbd5e1" : "#334155",
+                  }}
+                >
+                  <strong style={{ color: leg.type === "transfer" ? "#f97316" : isDark ? "#60a5fa" : "#2563eb" }}>
+                    [{leg.route}]
+                  </strong>{" "}
+                  {leg.from} ({leg.dep}) → {leg.to} ({leg.arr})
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
