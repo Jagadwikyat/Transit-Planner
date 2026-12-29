@@ -4,8 +4,7 @@ import math
 import time
 from collections import defaultdict
 from pathlib import Path
-from load_gtfs import GTFS_DIR, load_csv, time_to_seconds
-
+from load_gtfs import GTFS_DIR, ensure_gtfs_data, load_csv, time_to_seconds
 
 def seconds_to_time(total_sec: int) -> str:
     """Convert seconds since midnight back into readable HH:MM:SS."""
@@ -76,6 +75,7 @@ class TransitRouter:
     }
 
     def __init__(self):
+        ensure_gtfs_data()
         t0 = time.perf_counter()
         print("Loading Chennai GTFS into memory...")
 
