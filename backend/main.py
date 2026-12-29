@@ -59,3 +59,52 @@ def plan_route(
         "earliest_arrival": seconds_to_time(arrival_sec),
         "legs": path,
     }
+
+@app.get("/stops/nearest")
+def get_nearest_stops(
+    lat: float = Query(..., description="Latitude"),
+    lon: float = Query(..., description="Longitude"),
+    limit: int = Query(3, ge=1, le=10),
+):
+    """Find the closest MTC, CMRL Metro, or Suburban Rail stops to a GPS point."""
+    return router.find_nearest_stops(lat, lon, limit=limit)
+
+
+@app.get("/routes/by-coords")
+def plan_route_by_coords(
+    from_lat: float = Query(...),
+    from_lon: float = Query(...),
+    to_lat: float = Query(...),
+    to_lon: float = Query(...),
+    departure_time: str = Query("08:00:00", description="HH:MM:SS format"),
+):
+    """Auto-find nearest start/end transit stops for any two GPS locations and route between them."""
+    start_candidates = router.find_nearest_stops(from_lat, from_lon, limit=1)
+    end_candidates = router.find_nearest_stops(to_lat, to_lon, limit=1)
+
+    if not start_candidates or not end_candidates:
+        return {"found": False, "message": "No nearby transit stops found."}
+
+    start_stop = start_candidates[0]
+    end_stop = end_candidates[0]
+
+    arrival_sec, path = router.find_earliest_arrival(
+        start_stop["stop_id"], end_stop["stop_id"], departure_time
+    )
+
+    if arrival_sec is None:
+        return {
+            "found": False,
+            "message": f"No route found from {start_stop['stop_name']} to {end_stop['stop_name']}.",
+            "from_stop": start_stop,
+            "to_stop": end_stop,
+        }
+
+    return {
+        "found": True,
+        "from_stop": start_stop,
+        "to_stop": end_stop,
+        "departure_time": departure_time,
+        "earliest_arrival": seconds_to_time(arrival_sec),
+        "legs": path,
+    }

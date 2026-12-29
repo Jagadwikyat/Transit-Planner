@@ -1,4 +1,5 @@
 import heapq
+import math
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -98,6 +99,30 @@ class TransitRouter:
         # Sort shorter names first so exact matches show up at the top
         matches.sort(key=lambda s: len(s["stop_name"]))
         return matches[:limit]
+
+    def _haversine_meters(self, lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+        """Calculate straight-line distance in meters between two GPS coordinates."""
+        R = 6_371_000  # Earth radius in meters
+        phi1, phi2 = math.radians(lat1), math.radians(lat2)
+        dphi = math.radians(lat2 - lat1)
+        dlambda = math.radians(lon2 - lon1)
+        a = (
+            math.sin(dphi / 2) ** 2
+            + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+        ) 
+        return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+    def find_nearest_stops(self, lat: float, lon: float, limit: int = 3):
+        """Return the closest transit stops (Bus/Metro/Rail) to any GPS coordinate."""
+        ranked = []
+        for s in self.stops.values():
+            dist_m = self._haversine_meters(lat, lon, s["lat"], s["lon"])
+            ranked.append((dist_m, s))
+            ranked.sort(key=lambda x: x[0])
+        return [
+        {**stop, "distance_m": round(dist_m)}
+        for dist_m, stop in ranked[:limit]
+        ]
 
     def find_earliest_arrival(self, from_stop: str, to_stop: str, start_time_str: str):
         """Time-Dependent Dijkstra over the in-memory Chennai transit graph."""
