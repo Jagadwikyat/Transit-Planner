@@ -1,141 +1,92 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
 import L from "leaflet";
+import "leaflet/dist/leaflet.css";
 
-const API_URL = "http://127.0.0.1:8000";
-const OSM_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+const CHENNAI_CENTER = [13.0827, 80.2707];
 
-// Nominatim free geocoder scoped tightly to Chennai
-async function searchChennaiPlaces(query) {
-  const url =
-    `https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=in` +
-    `&viewbox=80.05,13.28,80.38,12.82&bounded=1` +
-    `&q=${encodeURIComponent(query)}`;
-  const res = await fetch(url, {
-    headers: { "Accept-Language": "en" },
-  });
-  const data = await res.json();
-  return data.map((item) => ({
-    name: item.display_name.split(",")[0],
-    subtitle: item.display_name.split(",").slice(1, 3).join(",").trim(),
-    lat: parseFloat(item.lat),
-    lon: parseFloat(item.lon),
-  }));
+// Fix Leaflet default marker icons when bundled by Vite
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
+  iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
+  shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
+});
+
+function FitBounds({ coords }) {
+  const map = useMap();
+  useEffect(() => {
+    if (coords && coords.length > 1) {
+      map.fitBounds(coords, { padding: [50, 50] });
+    }
+  }, [coords, map]);
+  return null;
 }
 
-function PlaceSearchBox({ placeholder, query, setQuery, onSelect, theme, showGpsBtn, onUseGps, gpsLoading }) {
-  const [suggestions, setSuggestions] = useState([]);
+function RideCard({ leg, isDark }) {
   const [open, setOpen] = useState(false);
-  const debounceRef = useRef(null);
+  const isWalk = leg.type === "transfer";
 
-  const isDark = theme === "dark";
+  const icon = isWalk
+    ? "🚶 Walk"
+    : leg.mode === "metro"
+    ? `🚇 ${leg.route}`
+    : leg.mode === "rail"
+    ? `🚆 ${leg.route}`
+    : `🚌 ${leg.route}`;
 
-  function handleChange(val) {
-    setQuery(val);
-    onSelect(null);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-
-    if (val.trim().length < 3) {
-      setSuggestions([]);
-      setOpen(false);
-      return;
-    }
-
-    // 400ms debounce to stay polite with OpenStreetMap Nominatim
-    debounceRef.current = setTimeout(async () => {
-      try {
-        const places = await searchChennaiPlaces(val);
-        setSuggestions(places);
-        setOpen(true);
-      } catch {
-        setSuggestions([]);
-      }
-    }, 400);
-  }
+  const accentColor = isWalk
+    ? "#f97316"
+    : leg.mode === "metro"
+    ? "#0ea5e9"
+    : leg.mode === "rail"
+    ? "#22c55e"
+    : isDark
+    ? "#60a5fa"
+    : "#2563eb";
 
   return (
-    <div style={{ position: "relative" }}>
-      <div style={{ display: "flex", gap: "6px" }}>
-        <input
-          type="text"
-          placeholder={placeholder}
-          value={query}
-          onChange={(e) => handleChange(e.target.value)}
-          onFocus={() => suggestions.length > 0 && setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 180)}
-          style={{
-            flex: 1,
-            width: "100%",
-            padding: "10px 12px",
-            fontSize: "13px",
-            borderRadius: "8px",
-            border: `1px solid ${isDark ? "#334155" : "#cbd5e1"}`,
-            background: isDark ? "#0f172a" : "#f8fafc",
-            color: isDark ? "#f8fafc" : "#0f172a",
-            outline: "none",
-          }}
-        />
-        {showGpsBtn && (
-          <button
-            type="button"
-            onClick={onUseGps}
-            disabled={gpsLoading}
-            title="Use my current location"
-            style={{
-              padding: "0 11px",
-              borderRadius: "8px",
-              border: `1px solid ${isDark ? "#334155" : "#cbd5e1"}`,
-              background: isDark ? "#0f172a" : "#f8fafc",
-              color: isDark ? "#60a5fa" : "#2563eb",
-              fontSize: "15px",
-              cursor: "pointer",
-            }}
-          >
-            {gpsLoading ? "…" : "📍"}
-          </button>
-        )}
+    <div
+      style={{
+        background: isDark ? "#1e293b" : "#f8fafc",
+        border: `1px solid ${isDark ? "#334155" : "#e2e8f0"}`,
+        borderRadius: "10px",
+        padding: "10px 12px",
+        marginBottom: "8px",
+        cursor: "pointer",
+      }}
+      onClick={() => setOpen((o) => !o)}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: "13px", fontWeight: 700, color: isDark ? "#f1f5f9" : "#0f172a" }}>
+            <span style={{ color: accentColor }}>{icon}</span>{" "}
+            <span style={{ fontWeight: 500 }}>
+              {leg.from} → {leg.to}
+            </span>
+          </div>
+          <div style={{ fontSize: "11px", color: isDark ? "#94a3b8" : "#64748b", marginTop: "2px" }}>
+            {leg.dep} – {leg.arr} · {leg.stops_count} {leg.stops_count === 1 ? "stop" : "stops"}
+          </div>
+        </div>
+        <span style={{ fontSize: "11px", color: isDark ? "#94a3b8" : "#64748b", flexShrink: 0 }}>
+          {open ? "▲" : "▼"}
+        </span>
       </div>
 
-      {open && suggestions.length > 0 && (
+      {open && leg.stops && leg.stops.length > 0 && (
         <ul
-          className="clean-scroll"
           style={{
-            position: "absolute",
-            zIndex: 3000,
-            top: "calc(100% + 4px)",
-            left: 0,
-            right: 0,
-            background: isDark ? "#1e293b" : "#ffffff",
-            border: `1px solid ${isDark ? "#475569" : "#cbd5e1"}`,
-            borderRadius: "10px",
-            listStyle: "none",
-            maxHeight: "240px",
-            overflowY: "auto",
-            boxShadow: "0 12px 28px rgba(0,0,0,0.32)",
+            margin: "8px 0 0",
+            paddingLeft: "18px",
+            fontSize: "11px",
+            color: isDark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.5,
           }}
         >
-          {suggestions.map((p, i) => (
-            <li
-              key={`${p.lat}-${p.lon}-${i}`}
-              onMouseDown={() => {
-                onSelect(p);
-                setQuery(p.name);
-                setOpen(false);
-              }}
-              style={{
-                padding: "10px 12px",
-                cursor: "pointer",
-                fontSize: "13px",
-                color: isDark ? "#f1f5f9" : "#0f172a",
-                borderBottom: `1px solid ${isDark ? "#334155" : "#f1f5f9"}`,
-              }}
-            >
-              <div style={{ fontWeight: 600 }}>{p.name}</div>
-              {p.subtitle && (
-                <div style={{ color: isDark ? "#94a3b8" : "#64748b", fontSize: "11px" }}>
-                  {p.subtitle}
-                </div>
-              )}
-            </li>
+          {leg.stops.map((s, i) => (
+            <li key={i}>{s}</li>
           ))}
         </ul>
       )}
@@ -143,404 +94,404 @@ function PlaceSearchBox({ placeholder, query, setQuery, onSelect, theme, showGps
   );
 }
 
-function RideCard({ leg, isDark }) {
-  const [expanded, setExpanded] = useState(false);
-  const isWalk = leg.type === "transfer";
-
-  return (
-    <div
-      style={{
-        padding: "8px 10px",
-        marginBottom: "6px",
-        borderRadius: "8px",
-        background: isDark ? "#0f172a" : "#f8fafc",
-        border: `1px solid ${isDark ? "#334155" : "#e2e8f0"}`,
-        fontSize: "12px",
-      }}
-    >
-      <div
-        onClick={() => !isWalk && setExpanded((prev) => !prev)}
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          cursor: isWalk ? "default" : "pointer",
-        }}
-      >
-        <div>
-          <strong style={{ color: isWalk ? "#f97316" : isDark ? "#60a5fa" : "#2563eb" }}>
-            {isWalk
-            ? "🚶 Walk"
-            : leg.mode === "metro"
-            ? `🚇 ${leg.route}`
-            : leg.mode === "rail"
-            ? `🚆 ${leg.route}`
-            : `🚌 ${leg.route}`}
-          </strong>{" "}
-          <span>
-            {leg.from} → {leg.to}
-          </span>
-          <div style={{ color: isDark ? "#94a3b8" : "#64748b", fontSize: "11px", marginTop: "2px" }}>
-            {leg.dep} – {leg.arr}
-            {!isWalk && ` · ${leg.stops_count} stop${leg.stops_count > 1 ? "s" : ""}`}
-          </div>
-        </div>
-        {!isWalk && (
-          <span style={{ color: isDark ? "#94a3b8" : "#64748b", fontSize: "11px" }}>
-            {expanded ? "▲" : "▼"}
-          </span>
-        )}
-      </div>
-
-      {expanded && (
-        <div
-          style={{
-            marginTop: "6px",
-            paddingTop: "6px",
-            paddingLeft: "8px",
-            borderTop: `1px dashed ${isDark ? "#334155" : "#cbd5e1"}`,
-            borderLeft: `2px solid ${isDark ? "#60a5fa" : "#2563eb"}`,
-            fontSize: "11px",
-            color: isDark ? "#cbd5e1" : "#475569",
-          }}
-        >
-          {leg.stops.map((stopName, i) => (
-            <div key={i} style={{ padding: "2px 0" }}>
-              • {stopName}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+async function geocodeChennai(query) {
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=in&viewbox=80.1,13.25,80.35,12.85&bounded=1&q=${encodeURIComponent(
+    query
+  )}`;
+  const res = await fetch(url);
+  if (!res.ok) return [];
+  return res.json();
 }
 
 export default function App() {
-  const mapRef = useRef(null);
-  const mapInstance = useRef(null);
-  const tileLayer = useRef(null);
-  const routeLayer = useRef(null);
-  const closeTimerRef = useRef(null);
+  const [isDark, setIsDark] = useState(true);
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 640);
 
-  const [theme, setTheme] = useState("dark");
-  const [panelOpen, setPanelOpen] = useState(false);
-
-  const [fromQuery, setFromQuery] = useState("");
-  const [toQuery, setToQuery] = useState("");
-  const [fromPlace, setFromPlace] = useState(null);
-  const [toPlace, setToPlace] = useState(null);
-  const [gpsLoading, setGpsLoading] = useState(false);
-
+  const [fromText, setFromText] = useState("");
+  const [toText, setToText] = useState("");
+  const [fromCoord, setFromCoord] = useState(null);
+  const [toCoord, setToCoord] = useState(null);
   const [departureTime, setDepartureTime] = useState("08:00:00");
-  const [result, setResult] = useState(null);
+
+  const [fromSuggestions, setFromSuggestions] = useState([]);
+  const [toSuggestions, setToSuggestions] = useState([]);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [result, setResult] = useState(null);
 
-  const isDark = theme === "dark";
-
-  // Initialize full-screen map once
   useEffect(() => {
-    if (!mapInstance.current) {
-      mapInstance.current = L.map(mapRef.current, { zoomControl: false }).setView(
-        [13.06, 80.24],
-        12
-      );
-      L.control.zoom({ position: "bottomright" }).addTo(mapInstance.current);
-      tileLayer.current = L.tileLayer(OSM_TILE_URL, {
-        attribution: "&copy; OpenStreetMap contributors",
-      }).addTo(mapInstance.current);
-      routeLayer.current = L.layerGroup().addTo(mapInstance.current);
-    }
+    const onResize = () => setIsMobile(window.innerWidth <= 640);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Toggle CSS dark-mode filter on OpenStreetMap tiles
-  useEffect(() => {
-    if (tileLayer.current) {
-      const container = tileLayer.current.getContainer();
-      if (container) {
-        container.classList.toggle("dark-map-tiles", theme === "dark");
-      }
+  const handleSearch = async (text, setter) => {
+    if (!text || text.trim().length < 3 || text === "My Current Location") {
+      setter([]);
+      return;
     }
-  }, [theme]);
-
-  useEffect(() => {
-    return () => {
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    };
-  }, []);
-
-  function handleMouseEnter() {
-    if (closeTimerRef.current) {
-      clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
+    try {
+      const hits = await geocodeChennai(text);
+      setter(hits);
+    } catch {
+      setter([]);
     }
-    setPanelOpen(true);
-  }
+  };
 
-  function handleMouseLeave() {
-    closeTimerRef.current = setTimeout(() => {
-      setPanelOpen(false);
-    }, 200);
-  }
-
-  function handleUseGps() {
+  const useCurrentLocation = () => {
     if (!navigator.geolocation) {
       setError("Geolocation is not supported by your browser.");
       return;
     }
     setError("");
-    setGpsLoading(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const coords = {
-          name: "My Current Location",
-          lat: pos.coords.latitude,
-          lon: pos.coords.longitude,
-        };
-        setFromPlace(coords);
-        setFromQuery("My Current Location");
-        setGpsLoading(false);
+        setFromCoord({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+        setFromText("My Current Location");
+        setFromSuggestions([]);
       },
       () => {
-        setError("Could not get your location. Please allow location permission in your browser.");
-        setGpsLoading(false);
+        setError("Could not get your location. Please allow location access.");
       }
     );
-  }
+  };
 
-  async function handleSearch(e) {
+  const handlePlan = async (e) => {
     e.preventDefault();
-    if (!fromPlace || !toPlace) {
-      setError("Select a starting place (or click 📍) and a destination.");
-      return;
-    }
-
     setError("");
     setResult(null);
+    setFromSuggestions([]);
+    setToSuggestions([]);
+
     setLoading(true);
-    routeLayer.current.clearLayers();
-
     try {
-      const res = await fetch(
-        `${API_URL}/routes/by-coords?from_lat=${fromPlace.lat}&from_lon=${fromPlace.lon}&to_lat=${toPlace.lat}&to_lon=${toPlace.lon}&departure_time=${encodeURIComponent(departureTime)}`
-      );
+      let start = fromCoord;
+      let end = toCoord;
+
+      if (!start && fromText.trim()) {
+        const hits = await geocodeChennai(fromText);
+        if (hits.length > 0) {
+          start = { lat: parseFloat(hits[0].lat), lon: parseFloat(hits[0].lon) };
+          setFromCoord(start);
+        }
+      }
+      if (!end && toText.trim()) {
+        const hits = await geocodeChennai(toText);
+        if (hits.length > 0) {
+          end = { lat: parseFloat(hits[0].lat), lon: parseFloat(hits[0].lon) };
+          setToCoord(end);
+        }
+      }
+
+      if (!start || !end) {
+        setError("Please enter valid Chennai origin and destination places.");
+        setLoading(false);
+        return;
+      }
+
+      const url = `${API_URL}/routes/by-coords?from_lat=${start.lat}&from_lon=${start.lon}&to_lat=${end.lat}&to_lon=${end.lon}&departure_time=${encodeURIComponent(
+        departureTime
+      )}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      setResult(data);
 
-      if (data.found && data.legs.length > 0) {
-        const boundsCoords = [];
-
-        data.legs.forEach((leg) => {
-          const isWalk = leg.type === "transfer";
-          const segment = [
-            [leg.from_lat, leg.from_lon],
-            [leg.to_lat, leg.to_lon],
-          ];
-          boundsCoords.push(...segment);
-
-          L.polyline(segment, {
-            color: isWalk ? "#f97316" : isDark ? "#60a5fa" : "#2563eb",
-            weight: isWalk ? 4 : 5,
-            dashArray: isWalk ? "6, 8" : null,
-          }).addTo(routeLayer.current);
-        });
-
-        // Markers for the actual user start/end places
-        L.circleMarker([fromPlace.lat, fromPlace.lon], {
-          radius: 8,
-          color: "#15803d",
-          fillColor: "#22c55e",
-          fillOpacity: 1,
-        })
-          .bindPopup(`<b>From:</b> ${fromPlace.name}<br/>Nearest stop: ${data.from_stop.stop_name} (${data.from_stop.distance_m}m)`)
-          .addTo(routeLayer.current);
-
-        L.circleMarker([toPlace.lat, toPlace.lon], {
-          radius: 8,
-          color: "#b91c1c",
-          fillColor: "#ef4444",
-          fillOpacity: 1,
-        })
-          .bindPopup(`<b>To:</b> ${toPlace.name}<br/>Nearest stop: ${data.to_stop.stop_name} (${data.to_stop.distance_m}m)`)
-          .addTo(routeLayer.current);
-
-        mapInstance.current.fitBounds(boundsCoords, {
-          paddingTopLeft: [380, 60],
-          paddingBottomRight: [60, 60],
-        });
+      if (!data.found) {
+        setError(data.message || "No route found for this departure time.");
+      } else {
+        setResult(data);
       }
     } catch {
-      setError("Failed to fetch route. Check your FastAPI terminal.");
+      setError("Backend is waking up or unreachable. Wait 30–60s and try again.");
     } finally {
       setLoading(false);
     }
-  }
+  };
+
+  const routeCoords =
+    result && result.legs
+      ? result.legs.flatMap((leg) => [
+          [leg.from_lat, leg.from_lon],
+          [leg.to_lat, leg.to_lon],
+        ])
+      : [];
+
+  const tileUrl = isDark
+    ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+    : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+
+  const bgPanel = isDark ? "rgba(15, 23, 42, 0.94)" : "rgba(255, 255, 255, 0.95)";
+  const borderCol = isDark ? "#334155" : "#e2e8f0";
+  const textCol = isDark ? "#f8fafc" : "#0f172a";
+  const inputBg = isDark ? "#0f172a" : "#ffffff";
 
   return (
-    <div style={{ position: "relative", width: "100vw", height: "100vh", overflow: "hidden" }}>
-      {/* Full-Screen Map Background */}
-      <div ref={mapRef} style={{ position: "absolute", inset: 0, zIndex: 1 }} />
+    <div style={{ width: "100vw", height: "100vh", position: "relative", overflow: "hidden" }}>
+      <MapContainer
+        center={CHENNAI_CENTER}
+        zoom={12}
+        style={{ width: "100%", height: "100%", zIndex: 1 }}
+        zoomControl={!isMobile}
+      >
+        <TileLayer
+          url={tileUrl}
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+        />
+        {routeCoords.length > 0 && (
+          <>
+            <Polyline positions={routeCoords} pathOptions={{ color: "#3b82f6", weight: 5, opacity: 0.9 }} />
+            <Marker position={routeCoords[0]}>
+              <Popup>Start: {result.from_stop.stop_name}</Popup>
+            </Marker>
+            <Marker position={routeCoords[routeCoords.length - 1]}>
+              <Popup>End: {result.to_stop.stop_name}</Popup>
+            </Marker>
+            <FitBounds coords={routeCoords} />
+          </>
+        )}
+      </MapContainer>
 
-      {/* Top-Right Light/Dark Mode Toggle */}
+      {/* Light / Dark Toggle */}
       <button
-        onClick={() => setTheme(isDark ? "light" : "dark")}
+        type="button"
+        onClick={() => setIsDark((d) => !d)}
         style={{
-          position: "absolute",
-          top: "16px",
-          right: "16px",
+          position: "fixed",
+          top: isMobile ? "12px" : "16px",
+          right: isMobile ? "12px" : "16px",
           zIndex: 1000,
-          padding: "8px 14px",
+          background: bgPanel,
+          color: textCol,
+          border: `1px solid ${borderCol}`,
           borderRadius: "999px",
-          border: `1px solid ${isDark ? "#334155" : "#e2e8f0"}`,
-          background: isDark ? "#1e293b" : "#ffffff",
-          color: isDark ? "#f8fafc" : "#0f172a",
+          padding: "8px 14px",
           fontSize: "13px",
           fontWeight: 600,
           cursor: "pointer",
-          boxShadow: "0 4px 12px rgba(0,0,0,0.18)",
+          backdropFilter: "blur(8px)",
+          boxShadow: "0 4px 12px rgba(0,0,0,0.2)",
         }}
       >
-        {isDark ? "☀️ Light" : "🌙 Dark"}
+        {isDark ? "Light" : "Dark"}
       </button>
 
-      {/* Top-Left Interactive Area: Smooth Hover-to-Open / Auto-Close on Leave */}
+      {/* Responsive Planner Card / Mobile Bottom Sheet */}
       <div
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-        style={{ position: "absolute", top: "16px", left: "16px", zIndex: 1000 }}
+        style={{
+          position: "fixed",
+          top: isMobile ? "auto" : "16px",
+          bottom: isMobile ? "10px" : "auto",
+          left: isMobile ? "10px" : "16px",
+          right: isMobile ? "10px" : "auto",
+          width: isMobile ? "auto" : "360px",
+          maxHeight: isMobile ? "58vh" : "calc(100vh - 32px)",
+          overflowY: "auto",
+          zIndex: 1000,
+          background: bgPanel,
+          color: textCol,
+          border: `1px solid ${borderCol}`,
+          borderRadius: "14px",
+          padding: "16px",
+          backdropFilter: "blur(10px)",
+          boxShadow: "0 10px 30px rgba(0,0,0,0.3)",
+          fontFamily: "system-ui, -apple-system, sans-serif",
+        }}
       >
-        {/* Collapsed Pill Button */}
-        <div className={`planner-pill-wrap ${panelOpen ? "is-closed" : "is-open"}`}>
-          <button
-            className="journey-pill-btn"
-            onClick={() => setPanelOpen(true)}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              padding: "12px 20px",
-              borderRadius: "999px",
-              border: `1px solid ${isDark ? "#3b82f6" : "#2563eb"}`,
-              background: isDark ? "#1e293b" : "#ffffff",
-              color: isDark ? "#f8fafc" : "#0f172a",
-              fontSize: "14px",
-              fontWeight: 600,
-              cursor: "pointer",
-              boxShadow: "0 6px 20px rgba(0,0,0,0.22)",
-            }}
-          >
-            <span>🧭</span>
-            <span>Plan your journey</span>
-          </button>
+        <div style={{ fontWeight: 800, fontSize: "16px", marginBottom: "12px" }}>
+          Chennai Transit Planner
         </div>
 
-        {/* Expanded Search Card */}
-        <div
-          className={`planner-panel ${panelOpen ? "is-open" : "is-closed"}`}
-          style={{
-            width: "350px",
-            padding: "16px",
-            borderRadius: "14px",
-            background: isDark ? "rgba(30, 41, 59, 0.97)" : "rgba(255, 255, 255, 0.97)",
-            backdropFilter: "blur(8px)",
-            border: `1px solid ${isDark ? "#334155" : "#e2e8f0"}`,
-            color: isDark ? "#f8fafc" : "#0f172a",
-            boxShadow: "0 12px 32px rgba(0,0,0,0.28)",
-            overflow: "visible",
-          }}
-        >
-          <div style={{ fontWeight: 700, fontSize: "15px", marginBottom: "12px" }}>
-            Chennai Transit Planner
-          </div>
-
-          <form onSubmit={handleSearch} style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-            <PlaceSearchBox
-              placeholder="From (e.g. VR Mall or click 📍)"
-              query={fromQuery}
-              setQuery={setFromQuery}
-              onSelect={setFromPlace}
-              theme={theme}
-              showGpsBtn={true}
-              onUseGps={handleUseGps}
-              gpsLoading={gpsLoading}
-            />
-            <PlaceSearchBox
-              placeholder="To (e.g. Marina Beach)"
-              query={toQuery}
-              setQuery={setToQuery}
-              onSelect={setToPlace}
-              theme={theme}
-            />
-
-            <div style={{ display: "flex", gap: "8px" }}>
-              <input
-                type="text"
-                value={departureTime}
-                onChange={(e) => setDepartureTime(e.target.value)}
-                title="Departure time (HH:MM:SS)"
-                style={{
-                  flex: 1,
-                  padding: "9px 10px",
-                  fontSize: "13px",
-                  borderRadius: "8px",
-                  border: `1px solid ${isDark ? "#334155" : "#cbd5e1"}`,
-                  background: isDark ? "#0f172a" : "#f8fafc",
-                  color: isDark ? "#f8fafc" : "#0f172a",
-                  outline: "none",
-                }}
-              />
-              <button
-                type="submit"
-                disabled={loading}
-                style={{
-                  padding: "9px 18px",
-                  background: loading ? "#64748b" : "#2563eb",
-                  color: "#ffffff",
-                  border: "none",
-                  borderRadius: "8px",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                {loading ? "..." : "Go"}
-              </button>
-            </div>
-          </form>
-
-          {error && <p style={{ color: "#ef4444", fontSize: "12px", marginTop: "10px" }}>{error}</p>}
-
-          {result && !result.found && (
-            <p style={{ color: isDark ? "#94a3b8" : "#64748b", fontSize: "12px", marginTop: "10px" }}>
-              {result.message}
-            </p>
-          )}
-
-          {result && result.found && (
-            <div
-              className="clean-scroll"
+        <form onSubmit={handlePlan} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          <div style={{ position: "relative", display: "flex", gap: "6px" }}>
+            <input
+              value={fromText}
+              onChange={(e) => {
+                setFromText(e.target.value);
+                setFromCoord(null);
+                handleSearch(e.target.value, setFromSuggestions);
+              }}
+              placeholder="From (e.g. Spencer Plaza)"
               style={{
-                marginTop: "12px",
-                paddingTop: "10px",
-                maxHeight: "300px",
-                overflowY: "auto",
-                borderTop: `1px solid ${isDark ? "#334155" : "#e2e8f0"}`,
+                flex: 1,
+                padding: "9px 11px",
+                borderRadius: "8px",
+                border: `1px solid ${borderCol}`,
+                background: inputBg,
+                color: textCol,
+                fontSize: isMobile ? "16px" : "13px",
+                outline: "none",
+              }}
+            />
+            <button
+              type="button"
+              onClick={useCurrentLocation}
+              title="Use current location"
+              style={{
+                padding: "0 12px",
+                borderRadius: "8px",
+                border: `1px solid ${borderCol}`,
+                background: inputBg,
+                color: textCol,
+                cursor: "pointer",
+                fontSize: "15px",
               }}
             >
-              <div style={{ fontSize: "11px", color: isDark ? "#94a3b8" : "#64748b", marginBottom: "6px" }}>
-                Walk to <b>{result.from_stop.stop_name}</b> ({result.from_stop.distance_m}m) → Exit at{" "}
-                <b>{result.to_stop.stop_name}</b> ({result.to_stop.distance_m}m)
+              📍
+            </button>
+            {fromSuggestions.length > 0 && (
+              <div
+                style={{
+                  position: "absolute",
+                  top: "100%",
+                  left: 0,
+                  right: 0,
+                  background: isDark ? "#1e293b" : "#fff",
+                  border: `1px solid ${borderCol}`,
+                  borderRadius: "8px",
+                  zIndex: 1100,
+                  maxHeight: "160px",
+                  overflowY: "auto",
+                  marginTop: "2px",
+                }}
+              >
+                {fromSuggestions.map((s) => (
+                  <div
+                    key={s.place_id}
+                    onClick={() => {
+                      setFromText(s.display_name.split(",")[0]);
+                      setFromCoord({ lat: parseFloat(s.lat), lon: parseFloat(s.lon) });
+                      setFromSuggestions([]);
+                    }}
+                    style={{
+                      padding: "8px 10px",
+                      fontSize: "12px",
+                      cursor: "pointer",
+                      borderBottom: `1px solid ${borderCol}`,
+                    }}
+                  >
+                    {s.display_name}
+                  </div>
+                ))}
               </div>
-              <div style={{ fontWeight: 700, fontSize: "13px", marginBottom: "8px" }}>
-                Arrives {result.earliest_arrival} ({result.summary_legs.length} leg
-                {result.summary_legs.length > 1 ? "s" : ""})
+            )}
+          </div>
+
+          <div style={{ position: "relative" }}>
+            <input
+              value={toText}
+              onChange={(e) => {
+                setToText(e.target.value);
+                setToCoord(null);
+                handleSearch(e.target.value, setToSuggestions);
+              }}
+              placeholder="To (e.g. MGR Nagar)"
+              style={{
+                width: "100%",
+                boxSizing: "border-box",
+                padding: "9px 11px",
+                borderRadius: "8px",
+                border: `1px solid ${borderCol}`,
+                background: inputBg,
+                color: textCol,
+                fontSize: isMobile ? "16px" : "13px",
+                outline: "none",
+              }}
+            />
+            {toSuggestions.length > 0 && (
+              <div
+                style={{
+                  position: "absolute",
+                  top: "100%",
+                  left: 0,
+                  right: 0,
+                  background: isDark ? "#1e293b" : "#fff",
+                  border: `1px solid ${borderCol}`,
+                  borderRadius: "8px",
+                  zIndex: 1100,
+                  maxHeight: "160px",
+                  overflowY: "auto",
+                  marginTop: "2px",
+                }}
+              >
+                {toSuggestions.map((s) => (
+                  <div
+                    key={s.place_id}
+                    onClick={() => {
+                      setToText(s.display_name.split(",")[0]);
+                      setToCoord({ lat: parseFloat(s.lat), lon: parseFloat(s.lon) });
+                      setToSuggestions([]);
+                    }}
+                    style={{
+                      padding: "8px 10px",
+                      fontSize: "12px",
+                      cursor: "pointer",
+                      borderBottom: `1px solid ${borderCol}`,
+                    }}
+                  >
+                    {s.display_name}
+                  </div>
+                ))}
               </div>
-              {result.summary_legs.map((leg, idx) => (
-                <RideCard key={idx} leg={leg} isDark={isDark} />
-              ))}
+            )}
+          </div>
+
+          <div style={{ display: "flex", gap: "8px" }}>
+            <input
+              value={departureTime}
+              onChange={(e) => setDepartureTime(e.target.value)}
+              placeholder="HH:MM:SS"
+              style={{
+                flex: 1,
+                padding: "9px 11px",
+                borderRadius: "8px",
+                border: `1px solid ${borderCol}`,
+                background: inputBg,
+                color: textCol,
+                fontSize: isMobile ? "16px" : "13px",
+                outline: "none",
+              }}
+            />
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                padding: "0 18px",
+                borderRadius: "8px",
+                border: "none",
+                background: "#2563eb",
+                color: "#fff",
+                fontWeight: 700,
+                fontSize: "13px",
+                cursor: loading ? "wait" : "pointer",
+              }}
+            >
+              {loading ? "..." : "Go"}
+            </button>
+          </div>
+        </form>
+
+        {error && (
+          <div style={{ marginTop: "10px", fontSize: "12px", color: "#f87171", fontWeight: 500 }}>
+            {error}
+          </div>
+        )}
+
+        {result && (
+          <div style={{ marginTop: "12px" }}>
+            <div style={{ fontSize: "11px", color: isDark ? "#94a3b8" : "#64748b", marginBottom: "6px" }}>
+              Walk to <b>{result.from_stop.stop_name}</b> ({result.from_stop.distance_m}m) → Exit at{" "}
+              <b>{result.to_stop.stop_name}</b> ({result.to_stop.distance_m}m)
             </div>
-          )}
-        </div>
+            <div style={{ fontWeight: 700, fontSize: "13px", marginBottom: "8px" }}>
+              Arrives {result.earliest_arrival} ({result.summary_legs.length} leg
+              {result.summary_legs.length > 1 ? "s" : ""})
+            </div>
+            {result.summary_legs.map((leg, idx) => (
+              <RideCard key={idx} leg={leg} isDark={isDark} />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
