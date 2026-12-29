@@ -13,6 +13,40 @@ def seconds_to_time(total_sec: int) -> str:
     seconds = total_sec % 60
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
+def group_legs(legs: list[dict]) -> list[dict]:
+    """Merge consecutive stop-to-stop segments on the same trip into clean ride/walk cards."""
+    if not legs:
+        return []
+
+    grouped = []
+    current = None
+
+    for leg in legs:
+        if current and current["trip_id"] == leg["trip_id"] and current["type"] == leg["type"]:
+            # Same vehicle/transfer: extend the current ride card
+            current["to"] = leg["to"]
+            current["to_id"] = leg["to_id"]
+            current["arr"] = leg["arr"]
+            current["stops_count"] += 1
+            current["stops"].append(leg["to"])
+        else:
+            # Start a brand new ride or walk card
+            current = {
+                "type": leg["type"],
+                "route": leg["route"],
+                "trip_id": leg["trip_id"],
+                "from": leg["from"],
+                "from_id": leg["from_id"],
+                "to": leg["to"],
+                "to_id": leg["to_id"],
+                "dep": leg["dep"],
+                "arr": leg["arr"],
+                "stops_count": 1,
+                "stops": [leg["from"], leg["to"]],
+            }
+            grouped.append(current)
+
+    return grouped
 
 class TransitRouter:
     """Loads the entire Chennai GTFS graph into memory once for fast queries."""

@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from router import TransitRouter, seconds_to_time
+from router import TransitRouter, group_legs, seconds_to_time
 
 router: TransitRouter | None = None
 
@@ -107,4 +107,5 @@ def plan_route_by_coords(
         "departure_time": departure_time,
         "earliest_arrival": seconds_to_time(arrival_sec),
         "legs": path,
+        "summary_legs": group_legs(path),
     }

@@ -143,6 +143,72 @@ function PlaceSearchBox({ placeholder, query, setQuery, onSelect, theme, showGps
   );
 }
 
+function RideCard({ leg, isDark }) {
+  const [expanded, setExpanded] = useState(false);
+  const isWalk = leg.type === "transfer";
+
+  return (
+    <div
+      style={{
+        padding: "8px 10px",
+        marginBottom: "6px",
+        borderRadius: "8px",
+        background: isDark ? "#0f172a" : "#f8fafc",
+        border: `1px solid ${isDark ? "#334155" : "#e2e8f0"}`,
+        fontSize: "12px",
+      }}
+    >
+      <div
+        onClick={() => !isWalk && setExpanded((prev) => !prev)}
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          cursor: isWalk ? "default" : "pointer",
+        }}
+      >
+        <div>
+          <strong style={{ color: isWalk ? "#f97316" : isDark ? "#60a5fa" : "#2563eb" }}>
+            {isWalk ? "🚶 Walk" : `🚌 ${leg.route}`}
+          </strong>{" "}
+          <span>
+            {leg.from} → {leg.to}
+          </span>
+          <div style={{ color: isDark ? "#94a3b8" : "#64748b", fontSize: "11px", marginTop: "2px" }}>
+            {leg.dep} – {leg.arr}
+            {!isWalk && ` · ${leg.stops_count} stop${leg.stops_count > 1 ? "s" : ""}`}
+          </div>
+        </div>
+        {!isWalk && (
+          <span style={{ color: isDark ? "#94a3b8" : "#64748b", fontSize: "11px" }}>
+            {expanded ? "▲" : "▼"}
+          </span>
+        )}
+      </div>
+
+      {expanded && (
+        <div
+          style={{
+            marginTop: "6px",
+            paddingTop: "6px",
+            paddingLeft: "8px",
+            borderTop: `1px dashed ${isDark ? "#334155" : "#cbd5e1"}`,
+            borderLeft: `2px solid ${isDark ? "#60a5fa" : "#2563eb"}`,
+            fontSize: "11px",
+            color: isDark ? "#cbd5e1" : "#475569",
+          }}
+        >
+          {leg.stops.map((stopName, i) => (
+            <div key={i} style={{ padding: "2px 0" }}>
+              • {stopName}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
@@ -459,24 +525,12 @@ export default function App() {
                 Walk to <b>{result.from_stop.stop_name}</b> ({result.from_stop.distance_m}m) → Exit at{" "}
                 <b>{result.to_stop.stop_name}</b> ({result.to_stop.distance_m}m)
               </div>
-              <div style={{ fontWeight: 700, fontSize: "13px", marginBottom: "6px" }}>
-                Arrives {result.earliest_arrival} ({result.legs.length} stops)
+              <div style={{ fontWeight: 700, fontSize: "13px", marginBottom: "8px" }}>
+                Arrives {result.earliest_arrival} ({result.summary_legs.length} leg
+                {result.summary_legs.length > 1 ? "s" : ""})
               </div>
-              {result.legs.map((leg, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    fontSize: "12px",
-                    padding: "5px 0",
-                    borderTop: idx > 0 ? `1px solid ${isDark ? "#334155" : "#f1f5f9"}` : "none",
-                    color: isDark ? "#cbd5e1" : "#334155",
-                  }}
-                >
-                  <strong style={{ color: leg.type === "transfer" ? "#f97316" : isDark ? "#60a5fa" : "#2563eb" }}>
-                    [{leg.route}]
-                  </strong>{" "}
-                  {leg.from} ({leg.dep}) → {leg.to} ({leg.arr})
-                </div>
+              {result.summary_legs.map((leg, idx) => (
+                <RideCard key={idx} leg={leg} isDark={isDark} />
               ))}
             </div>
           )}
