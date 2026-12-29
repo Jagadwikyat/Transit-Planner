@@ -4,46 +4,97 @@ import L from "leaflet";
 const API_URL = "http://127.0.0.1:8000";
 const OSM_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 
-function StopSearchBox({ placeholder, query, setQuery, onSelect, theme }) {
+// Nominatim free geocoder scoped tightly to Chennai
+async function searchChennaiPlaces(query) {
+  const url =
+    `https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=in` +
+    `&viewbox=80.05,13.28,80.38,12.82&bounded=1` +
+    `&q=${encodeURIComponent(query)}`;
+  const res = await fetch(url, {
+    headers: { "Accept-Language": "en" },
+  });
+  const data = await res.json();
+  return data.map((item) => ({
+    name: item.display_name.split(",")[0],
+    subtitle: item.display_name.split(",").slice(1, 3).join(",").trim(),
+    lat: parseFloat(item.lat),
+    lon: parseFloat(item.lon),
+  }));
+}
+
+function PlaceSearchBox({ placeholder, query, setQuery, onSelect, theme, showGpsBtn, onUseGps, gpsLoading }) {
   const [suggestions, setSuggestions] = useState([]);
   const [open, setOpen] = useState(false);
+  const debounceRef = useRef(null);
 
   const isDark = theme === "dark";
 
-  async function handleChange(val) {
+  function handleChange(val) {
     setQuery(val);
     onSelect(null);
-    if (val.trim().length < 2) {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+
+    if (val.trim().length < 3) {
       setSuggestions([]);
       setOpen(false);
       return;
     }
-    const res = await fetch(`${API_URL}/stops/search?q=${encodeURIComponent(val)}`);
-    const data = await res.json();
-    setSuggestions(data);
-    setOpen(true);
+
+    // 400ms debounce to stay polite with OpenStreetMap Nominatim
+    debounceRef.current = setTimeout(async () => {
+      try {
+        const places = await searchChennaiPlaces(val);
+        setSuggestions(places);
+        setOpen(true);
+      } catch {
+        setSuggestions([]);
+      }
+    }, 400);
   }
 
   return (
     <div style={{ position: "relative" }}>
-      <input
-        type="text"
-        placeholder={placeholder}
-        value={query}
-        onChange={(e) => handleChange(e.target.value)}
-        onFocus={() => suggestions.length > 0 && setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
-        style={{
-          width: "100%",
-          padding: "10px 12px",
-          fontSize: "13px",
-          borderRadius: "8px",
-          border: `1px solid ${isDark ? "#334155" : "#cbd5e1"}`,
-          background: isDark ? "#0f172a" : "#f8fafc",
-          color: isDark ? "#f8fafc" : "#0f172a",
-          outline: "none",
-        }}
-      />
+      <div style={{ display: "flex", gap: "6px" }}>
+        <input
+          type="text"
+          placeholder={placeholder}
+          value={query}
+          onChange={(e) => handleChange(e.target.value)}
+          onFocus={() => suggestions.length > 0 && setOpen(true)}
+          onBlur={() => setTimeout(() => setOpen(false), 180)}
+          style={{
+            flex: 1,
+            width: "100%",
+            padding: "10px 12px",
+            fontSize: "13px",
+            borderRadius: "8px",
+            border: `1px solid ${isDark ? "#334155" : "#cbd5e1"}`,
+            background: isDark ? "#0f172a" : "#f8fafc",
+            color: isDark ? "#f8fafc" : "#0f172a",
+            outline: "none",
+          }}
+        />
+        {showGpsBtn && (
+          <button
+            type="button"
+            onClick={onUseGps}
+            disabled={gpsLoading}
+            title="Use my current location"
+            style={{
+              padding: "0 11px",
+              borderRadius: "8px",
+              border: `1px solid ${isDark ? "#334155" : "#cbd5e1"}`,
+              background: isDark ? "#0f172a" : "#f8fafc",
+              color: isDark ? "#60a5fa" : "#2563eb",
+              fontSize: "15px",
+              cursor: "pointer",
+            }}
+          >
+            {gpsLoading ? "…" : "📍"}
+          </button>
+        )}
+      </div>
+
       {open && suggestions.length > 0 && (
         <ul
           className="clean-scroll"
@@ -62,12 +113,12 @@ function StopSearchBox({ placeholder, query, setQuery, onSelect, theme }) {
             boxShadow: "0 12px 28px rgba(0,0,0,0.32)",
           }}
         >
-          {suggestions.map((s) => (
+          {suggestions.map((p, i) => (
             <li
-              key={s.stop_id}
+              key={`${p.lat}-${p.lon}-${i}`}
               onMouseDown={() => {
-                onSelect(s);
-                setQuery(s.stop_name);
+                onSelect(p);
+                setQuery(p.name);
                 setOpen(false);
               }}
               style={{
@@ -78,10 +129,12 @@ function StopSearchBox({ placeholder, query, setQuery, onSelect, theme }) {
                 borderBottom: `1px solid ${isDark ? "#334155" : "#f1f5f9"}`,
               }}
             >
-              <strong>{s.stop_name}</strong>{" "}
-              <span style={{ color: isDark ? "#94a3b8" : "#64748b", fontSize: "11px" }}>
-                ({s.stop_id})
-              </span>
+              <div style={{ fontWeight: 600 }}>{p.name}</div>
+              {p.subtitle && (
+                <div style={{ color: isDark ? "#94a3b8" : "#64748b", fontSize: "11px" }}>
+                  {p.subtitle}
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -100,11 +153,11 @@ export default function App() {
   const [theme, setTheme] = useState("dark");
   const [panelOpen, setPanelOpen] = useState(false);
 
-  // Lifted query state so typed text is always preserved even if cursor leaves
   const [fromQuery, setFromQuery] = useState("");
   const [toQuery, setToQuery] = useState("");
-  const [fromStop, setFromStop] = useState(null);
-  const [toStop, setToStop] = useState(null);
+  const [fromPlace, setFromPlace] = useState(null);
+  const [toPlace, setToPlace] = useState(null);
+  const [gpsLoading, setGpsLoading] = useState(false);
 
   const [departureTime, setDepartureTime] = useState("08:00:00");
   const [result, setResult] = useState(null);
@@ -138,7 +191,6 @@ export default function App() {
     }
   }, [theme]);
 
-  // Clean up any pending close timer on unmount
   useEffect(() => {
     return () => {
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
@@ -159,10 +211,35 @@ export default function App() {
     }, 200);
   }
 
+  function handleUseGps() {
+    if (!navigator.geolocation) {
+      setError("Geolocation is not supported by your browser.");
+      return;
+    }
+    setError("");
+    setGpsLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coords = {
+          name: "My Current Location",
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+        };
+        setFromPlace(coords);
+        setFromQuery("My Current Location");
+        setGpsLoading(false);
+      },
+      () => {
+        setError("Could not get your location. Please allow location permission in your browser.");
+        setGpsLoading(false);
+      }
+    );
+  }
+
   async function handleSearch(e) {
     e.preventDefault();
-    if (!fromStop || !toStop) {
-      setError("Pick both a starting point and destination.");
+    if (!fromPlace || !toPlace) {
+      setError("Select a starting place (or click 📍) and a destination.");
       return;
     }
 
@@ -173,7 +250,7 @@ export default function App() {
 
     try {
       const res = await fetch(
-        `${API_URL}/routes?from_stop=${encodeURIComponent(fromStop.stop_id)}&to_stop=${encodeURIComponent(toStop.stop_id)}&departure_time=${encodeURIComponent(departureTime)}`
+        `${API_URL}/routes/by-coords?from_lat=${fromPlace.lat}&from_lon=${fromPlace.lon}&to_lat=${toPlace.lat}&to_lon=${toPlace.lon}&departure_time=${encodeURIComponent(departureTime)}`
       );
       const data = await res.json();
       setResult(data);
@@ -196,22 +273,23 @@ export default function App() {
           }).addTo(routeLayer.current);
         });
 
-        L.circleMarker([fromStop.lat, fromStop.lon], {
+        // Markers for the actual user start/end places
+        L.circleMarker([fromPlace.lat, fromPlace.lon], {
           radius: 8,
           color: "#15803d",
           fillColor: "#22c55e",
           fillOpacity: 1,
         })
-          .bindPopup(`<b>Start:</b> ${fromStop.stop_name}`)
+          .bindPopup(`<b>From:</b> ${fromPlace.name}<br/>Nearest stop: ${data.from_stop.stop_name} (${data.from_stop.distance_m}m)`)
           .addTo(routeLayer.current);
 
-        L.circleMarker([toStop.lat, toStop.lon], {
+        L.circleMarker([toPlace.lat, toPlace.lon], {
           radius: 8,
           color: "#b91c1c",
           fillColor: "#ef4444",
           fillOpacity: 1,
         })
-          .bindPopup(`<b>End:</b> ${toStop.stop_name}`)
+          .bindPopup(`<b>To:</b> ${toPlace.name}<br/>Nearest stop: ${data.to_stop.stop_name} (${data.to_stop.distance_m}m)`)
           .addTo(routeLayer.current);
 
         mapInstance.current.fitBounds(boundsCoords, {
@@ -257,12 +335,7 @@ export default function App() {
       <div
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        style={{
-          position: "absolute",
-          top: "16px",
-          left: "16px",
-          zIndex: 1000,
-        }}
+        style={{ position: "absolute", top: "16px", left: "16px", zIndex: 1000 }}
       >
         {/* Collapsed Pill Button */}
         <div className={`planner-pill-wrap ${panelOpen ? "is-closed" : "is-open"}`}>
@@ -289,7 +362,7 @@ export default function App() {
           </button>
         </div>
 
-        {/* Expanded Search Card (Always Mounted -> State Always Retained) */}
+        {/* Expanded Search Card */}
         <div
           className={`planner-panel ${panelOpen ? "is-open" : "is-closed"}`}
           style={{
@@ -309,18 +382,21 @@ export default function App() {
           </div>
 
           <form onSubmit={handleSearch} style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-            <StopSearchBox
-              placeholder="From (e.g. Guindy)"
+            <PlaceSearchBox
+              placeholder="From (e.g. VR Mall or click 📍)"
               query={fromQuery}
               setQuery={setFromQuery}
-              onSelect={setFromStop}
+              onSelect={setFromPlace}
               theme={theme}
+              showGpsBtn={true}
+              onUseGps={handleUseGps}
+              gpsLoading={gpsLoading}
             />
-            <StopSearchBox
-              placeholder="To (e.g. Central)"
+            <PlaceSearchBox
+              placeholder="To (e.g. Marina Beach)"
               query={toQuery}
               setQuery={setToQuery}
-              onSelect={setToStop}
+              onSelect={setToPlace}
               theme={theme}
             />
 
@@ -379,6 +455,10 @@ export default function App() {
                 borderTop: `1px solid ${isDark ? "#334155" : "#e2e8f0"}`,
               }}
             >
+              <div style={{ fontSize: "11px", color: isDark ? "#94a3b8" : "#64748b", marginBottom: "6px" }}>
+                Walk to <b>{result.from_stop.stop_name}</b> ({result.from_stop.distance_m}m) → Exit at{" "}
+                <b>{result.to_stop.stop_name}</b> ({result.to_stop.distance_m}m)
+              </div>
               <div style={{ fontWeight: 700, fontSize: "13px", marginBottom: "6px" }}>
                 Arrives {result.earliest_arrival} ({result.legs.length} stops)
               </div>
