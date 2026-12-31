@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
+import { MapContainer, Marker, Polyline, Popup, TileLayer, ZoomControl, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -247,8 +247,11 @@ export default function App() {
         zoom={12}
         className={isDark ? "dark-map" : ""}
         style={{ width: "100%", height: "100%", zIndex: 1 }}
-        zoomControl={!isMobile}
+        zoomControl={false}
       >
+
+        {!isMobile && <ZoomControl position="bottomright" />}
+        
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
